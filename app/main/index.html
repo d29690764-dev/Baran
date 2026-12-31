@@ -1,0 +1,143 @@
+<!DOCTYPE html>
+<html lang="ru"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
+<style>
+body{margin:0;overflow:hidden;touch-action:none;user-select:none;font:600 14px sans-serif;color:#fff}
+canvas{display:block}
+#hud{position:fixed;top:8px;left:12px;right:12px;text-shadow:0 1px 3px #000}
+#bar{width:180px;height:8px;background:#0006;margin-top:4px}#sus{height:100%;width:0;background:#ffcf33}
+#msg{position:fixed;top:56px;width:100%;text-align:center;text-shadow:0 1px 3px #000;pointer-events:none}
+#joy{position:fixed;left:24px;bottom:24px;width:120px;height:120px;border-radius:50%;background:#fff3}
+#knob{position:absolute;left:35px;top:35px;width:50px;height:50px;border-radius:50%;background:#fffc}
+#graze{position:fixed;right:24px;bottom:30px;width:100px;height:100px;border-radius:50%;border:0;background:#2f6b2a;color:#fff;font:inherit}
+#screen{position:fixed;inset:0;background:#1d3320ee;display:flex;flex-direction:column;align-items:center;justify-content:center;text-align:center;padding:16px}
+#screen p{max-width:520px;font-weight:400}#go{padding:12px 36px;font:inherit;border:0;border-radius:24px;background:#ffcf33;color:#222}
+</style></head><body>
+<div id="hud"><span id="info"></span><div id="bar"><div id="sus"></div></div>подозрение волков</div>
+<div id="msg"></div><div id="joy"><div id="knob"></div></div>
+<button id="graze">Щипать траву</button>
+<div id="screen"><h1 id="title">Баран-агент</h1>
+<p id="text">В стаде два волка в овечьей шкуре. Вы под синим кольцом, напарник под зелёным (волки колец не видят). Следите, кто нападает: у волка на миг краснеют глаза и темнеет шкура. Нажмите на него, чтобы выстрелить. Бег и стрельба рядом с волком выдают вас. Щиплите траву, чтобы снова стать обычной овцой.</p>
+<button id="go">Начать охоту</button></div>
+<script src="three.min.js"></script>
+<script>
+const $=id=>document.getElementById(id),V=THREE.Vector3,R=(a,b)=>a+Math.random()*(b-a);
+const scene=new THREE.Scene();scene.background=new THREE.Color(0x9fd0e8);scene.fog=new THREE.Fog(0x9fd0e8,30,75);
+const cam=new THREE.PerspectiveCamera(60,innerWidth/innerHeight,.1,200),ren=new THREE.WebGLRenderer({antialias:true});
+ren.setSize(innerWidth,innerHeight);document.body.prepend(ren.domElement);
+scene.add(new THREE.HemisphereLight(0xffffff,0x446633,1));
+const mat=c=>new THREE.MeshLambertMaterial({color:c});
+function mesh(g,m,x,y,z,p=scene){const o=new THREE.Mesh(g,m);o.position.set(x,y,z);p.add(o);return o}
+const ball=new THREE.SphereGeometry(1,10,8),box=new THREE.BoxGeometry(1,1,1),L=28;
+mesh(new THREE.PlaneGeometry(200,200),mat(0x69a84f),0,0,0).rotation.x=-Math.PI/2;
+for(let i=0;i<70;i++){const a=i/70*6.283;mesh(box,mat(0x8a6238),Math.cos(a)*(L+2),.7,Math.sin(a)*(L+2)).scale.set(.3,1.4,.3)}
+function animal(type){
+  const g=new THREE.Group(),wool=mat(0xf2efe6),skin=mat(0x3b332e),eye=mat(0x111111);
+  mesh(ball,wool,0,1,0,g).scale.set(.65,.6,.95);
+  mesh(ball,skin,0,1.3,1,g).scale.set(.3,.32,.4);
+  for(const s of[-1,1]){
+    mesh(box,skin,s*.38,1.45,.9,g).scale.set(.3,.1,.18);
+    mesh(ball,eye,s*.14,1.4,1.34,g).scale.setScalar(.07);
+    for(const z of[-.5,.5])mesh(box,skin,s*.35,.3,z,g).scale.set(.16,.6,.16);
+  }
+  g.position.set(R(-14,14),0,R(-14,14));scene.add(g);
+  const a={g,type,wool,eye,alive:true,dir:R(0,6.28),t:0,cd:R(6,10),shot:0,flash:0,sus:0,known:false};
+  g.userData.a=a;return a;
+}
+const all=[];for(let i=0;i<18;i++)all.push(animal('sheep'));
+const wolves=[animal('wolf'),animal('wolf')],agents=[animal('agent'),animal('agent')];all.push(...wolves,...agents);
+let me=agents[0],run=false,graze=0,jx=0,jy=0,jid=null;
+function ring(a,c){const r=mesh(new THREE.RingGeometry(.9,1.15,24),new THREE.MeshBasicMaterial({color:c}),0,.05,0,a.g);r.rotation.x=-Math.PI/2;return r}
+ring(me,0x2277ff);const mate=ring(agents[1],0x33ff66);
+let msgT;function say(s){$('msg').textContent=s;clearTimeout(msgT);msgT=setTimeout(()=>$('msg').textContent='',2500)}
+const dist=(a,b)=>a.g.position.distanceTo(b.g.position);
+function kill(a){
+  a.alive=false;a.g.rotation.z=Math.PI/2;a.g.position.y=.6;
+  if(a===me){const o=agents.find(x=>x.alive);if(o){me=o;mate.material.color.set(0x2277ff);say('Вас раскрыли! Теперь вы — напарник')}}
+}
+function expose(w){w.known=true;w.wool.color.set(0x666a70);w.eye.color.set(0xff0000)}
+function shoot(from,to){
+  if(from.shot>0||!to.alive||to===from)return;
+  if(dist(from,to)>18){if(from===me)say('Слишком далеко');return}
+  from.shot=2;
+  from.g.lookAt(to.g.position.x,from.g.position.y,to.g.position.z);
+  const line=new THREE.Line(new THREE.BufferGeometry().setFromPoints([from.g.position.clone().setY(1.3),to.g.position.clone().setY(1)]),new THREE.LineBasicMaterial({color:0xffee00}));
+  scene.add(line);setTimeout(()=>scene.remove(line),120);
+  for(const w of wolves)if(w.alive&&dist(w,from)<14)w.sus+=w===to?0:55,w.target=from;
+  kill(to);
+  if(from===me)say(to.type==='wolf'?'Волк ликвидирован!':to.type==='agent'?'Вы попали в напарника!':'Это была настоящая овца!');
+}
+function move(a,dx,dz,sp,dt){
+  const p=a.g.position;p.x+=dx*sp*dt;p.z+=dz*sp*dt;
+  const d=Math.hypot(p.x,p.z);if(d>L){p.x*=L/d;p.z*=L/d;a.dir+=3.14}
+  a.g.rotation.y=Math.atan2(dx,dz);
+}
+function wander(a,sp,dt){
+  if((a.t-=dt)<0){a.t=R(1,4);a.dir=R(0,6.28);a.stop=Math.random()<.45}
+  if(!a.stop)move(a,Math.sin(a.dir),Math.cos(a.dir),sp,dt);
+}
+function chase(a,b,sp,dt){const v=b.g.position.clone().sub(a.g.position).setY(0).normalize();move(a,v.x,v.z,sp,dt)}
+function wolfAI(w,dt){
+  w.cd-=dt;w.flash-=dt;
+  for(const g of agents)if(g.alive&&g===me&&run&&dist(w,g)<12)w.sus+=14*dt;
+  if(graze>0)w.sus-=20*dt;
+  w.sus=Math.max(0,w.sus-3*dt);
+  const prey=all.filter(a=>a.alive&&a.type!=='wolf');
+  if(w.sus>=100){
+    const g=w.target&&w.target.alive&&w.target.type==='agent'?w.target:me;
+    if(g.alive&&dist(w,g)<14){kill(g);expose(w);w.sus=0;w.cd=4;return}
+    w.sus=99;
+  }
+  if(w.cd<0){
+    const near=prey.filter(a=>a.type==='sheep').sort((a,b)=>dist(w,a)-dist(w,b))[0];
+    if(near){
+      chase(w,near,w.known?5:3,dt);
+      if(dist(w,near)<1.6){kill(near);w.flash=1.4;w.cd=w.known?3:R(7,12);say('Волк загрыз овцу!')}
+    }
+  }else wander(w,w.known?3:1.6,dt);
+  if(!w.known){w.wool.color.set(w.flash>0?0x8d8f94:0xf2efe6);w.eye.color.set(w.flash>0?0xff0000:0x111111)}
+}
+const ray=new THREE.Raycaster();
+ren.domElement.addEventListener('pointerdown',e=>{
+  ray.setFromCamera({x:e.clientX/innerWidth*2-1,y:1-e.clientY/innerHeight*2},cam);
+  const hit=ray.intersectObjects(all.filter(a=>a.alive&&a!==me).map(a=>a.g),true)[0];
+  if(hit){let o=hit.object;while(!o.userData.a)o=o.parent;graze=0;shoot(me,o.userData.a)}
+});
+function stick(e){
+  const r=$('joy').getBoundingClientRect();let x=(e.clientX-r.x-60)/50,y=(e.clientY-r.y-60)/50;
+  const d=Math.max(1,Math.hypot(x,y));jx=x/d;jy=y/d;$('knob').style.transform=`translate(${jx*35}px,${jy*35}px)`;
+}
+$('joy').onpointerdown=e=>{jid=e.pointerId;$('joy').setPointerCapture(jid);stick(e)};
+$('joy').onpointermove=e=>{if(e.pointerId===jid)stick(e)};
+$('joy').onpointerup=$('joy').onpointercancel=()=>{jid=null;jx=jy=0;$('knob').style.transform=''};
+$('graze').onpointerdown=()=>graze=3;
+let playing=false,last=0;
+$('go').onclick=()=>{if($('go').dataset.end)location.reload();else{$('screen').style.display='none';playing=true}};
+function end(t,s){playing=false;$('title').textContent=t;$('text').textContent=s;$('go').textContent='Играть снова';$('go').dataset.end=1;$('screen').style.display='flex'}
+function loop(now){
+  requestAnimationFrame(loop);const dt=Math.min((now-last)/1000,.05);last=now;
+  if(playing){
+    graze-=dt;const m=Math.hypot(jx,jy);run=m>.75;
+    if(m>.1){graze=0;move(me,jx,jy,run?6:2,dt)}
+    for(const a of all){
+      if(!a.alive)continue;a.shot-=dt;
+      if(a.type==='wolf')wolfAI(a,dt);
+      else if(a!==me){
+        wander(a,1.4,dt);
+        if(a.type==='agent'){const w=wolves.find(w=>w.alive&&(w.known||w.flash>0)&&dist(a,w)<13);if(w&&Math.random()<dt*1.2)shoot(a,w)}
+      }
+      a.g.scale.y=(a===me?graze>0:a.stop&&a.type!=="wolf")?.8:1;
+    }
+    const n=all.filter(a=>a.alive&&a.type==='sheep').length,w=wolves.filter(a=>a.alive).length;
+    $('info').textContent=`Овцы: ${n}   Волки: ${w}   Агенты: ${agents.filter(a=>a.alive).length}`;
+    $('sus').style.width=Math.min(100,Math.max(0,...wolves.filter(a=>a.alive).map(a=>a.sus)))+'%';
+    if(!w)end('Стадо спасено',`Уцелело овец: ${n}`);
+    else if(!agents.some(a=>a.alive))end('Агенты раскрыты','Оба барана-агента погибли.');
+    else if(n<=5)end('Стадо потеряно','Волки оказались хитрее.');
+  }
+  const p=me.g.position;cam.position.set(p.x,13,p.z+13);cam.lookAt(p.x,0,p.z-2);
+  ren.render(scene,cam);
+}
+onresize=()=>{cam.aspect=innerWidth/innerHeight;cam.updateProjectionMatrix();ren.setSize(innerWidth,innerHeight)};
+requestAnimationFrame(loop);
+</script></body></html>
